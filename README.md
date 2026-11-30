@@ -51,7 +51,22 @@ Every PhEye filter must have a model, either its own `modelPath` or the PhEye Mo
 
 ### Consistent pseudonymization
 
-A strategy with `"replacementScope": "CONTEXT"`, such as `RANDOM_REPLACE`, gives a value the same replacement in every flow file redacted in the same context. Without a Distributed Map Cache Client the replacements are kept in memory on each node until the processor stops. With one, they are shared across nodes and restarts. The cache keys are SHA-256 hashes of the context and the original value. The replacements are stored as values.
+A strategy with `"replacementScope": "CONTEXT"`, such as `RANDOM_REPLACE`, gives a value the same replacement in every flow file redacted in the same context. Each context keeps its own replacements, so the same value can get a different replacement in another context. Strategies with the default `DOCUMENT` scope do not use the cache.
+
+Without a Distributed Map Cache Client, the replacements are kept in memory, separately in each processor on each node, until the processor stops. To share them across processors, nodes, and processor restarts, set Distributed Map Cache Client to a `DistributedMapCacheClient` controller service. With the services in NiFi 2:
+
+1. Add a `MapCacheServer` controller service. Its Port defaults to `4557`. Raise its Maximum Cache Entries above the default of `10000`: the processor stores two entries per distinct value, and once the limit is reached the server evicts entries, after which an evicted value gets a new replacement. It keeps entries in memory unless its Persistence Directory is set, so set that directory to keep replacements across NiFi restarts. Enable it.
+2. Add a `MapCacheClientService` with Server Hostname and Server Port pointing at that server, and enable it. In a cluster, point every node's client at the same server.
+3. Select the client in the processor's Distributed Map Cache Client property.
+
+Other `DistributedMapCacheClient` services, such as `HazelcastMapCacheClient` and `RedisDistributedMapCacheClientService`, can be selected too, but only `MapCacheClientService` has been tested. A cache that expires or evicts entries breaks consistency for the values it drops: `HazelcastMapCacheClient` expires entries after 5 minutes unless its Hazelcast Entry Lifetime is set to `0 secs`, and a Redis server with a memory limit can evict keys.
+
+What the cache holds, for each value in each context:
+
+- A key `phileas:t:<hash>`, where the hash is the SHA-256 of the context and the original value, mapped to the replacement.
+- A key `phileas:r:<hash>`, the SHA-256 of the context and the replacement, which records that the replacement is in use.
+
+The original values are not stored. The hashes are not salted, though, so anyone who can read the cache can test a guess: for a value with few possibilities, such as an SSN or a phone number, trying every candidate is practical. The cache also links every flow file in a context that contained the same value. Secure the cache server and its persistence directory as you would the source data, and set an SSL Context Service on both `MapCacheServer` and `MapCacheClientService` so the cache traffic is encrypted.
 
 ## Relationships
 

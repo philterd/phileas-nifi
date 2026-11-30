@@ -171,6 +171,31 @@ class RedactWithPhileasTest {
 
     }
 
+    @Test
+    void keepsContextsApartInTheCache() throws Exception {
+
+        final InMemoryMapCacheClient cache = new InMemoryMapCacheClient();
+
+        final TestRunner runner = runner(CONTEXT_SCOPE_POLICY);
+        runner.addControllerService("cache", cache);
+        runner.enableControllerService(cache);
+        runner.setProperty(RedactWithPhileas.CACHE, "cache");
+        runner.setProperty(RedactWithPhileas.CONTEXT, "${tenant}");
+        runner.enqueue("To jane@example.com", Map.of("tenant", "a"));
+        runner.enqueue("To jane@example.com", Map.of("tenant", "b"));
+        runner.enqueue("To jane@example.com", Map.of("tenant", "a"));
+        runner.run(3);
+
+        final List<MockFlowFile> redacted = runner.getFlowFilesForRelationship(RedactWithPhileas.REL_REDACTED);
+        final String a = replacement(redacted.get(0), "To ");
+        assertNotEquals(a, replacement(redacted.get(1), "To "));
+        assertEquals(a, replacement(redacted.get(2), "To "));
+
+        // Each context stores its own token key and replacement key.
+        assertEquals(4, cache.values.size());
+
+    }
+
     /** Runs only when PHEYE_TEST_MODEL_DIR names a PhEye model directory, such as ph-eye-pii-en-xsmall's onnx/. */
     @Test
     void redactsNamesWithAPhEyeModel() {

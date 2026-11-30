@@ -113,9 +113,9 @@ public class RedactWithPhileas extends AbstractProcessor {
 
     public static final PropertyDescriptor CACHE = new PropertyDescriptor.Builder()
             .name("Distributed Map Cache Client")
-            .description("Where CONTEXT-scoped replacements are kept, so they are consistent across restarts and "
-                    + "across the nodes of a cluster. Without it they are kept in memory on each node until the "
-                    + "processor stops.")
+            .description("Where CONTEXT-scoped replacements are kept, so they are consistent across processors, the "
+                    + "nodes of a cluster, and restarts, for as long as the cache keeps its entries. Without it they "
+                    + "are kept in memory in this processor until it stops.")
             .required(false)
             .identifiesControllerService(DistributedMapCacheClient.class)
             .build();
