@@ -120,6 +120,20 @@ public class RedactWithPhileas extends AbstractProcessor {
             .identifiesControllerService(DistributedMapCacheClient.class)
             .build();
 
+    /** The shortest Cache Key accepted, in characters. */
+    static final int MINIMUM_CACHE_KEY_LENGTH = 32;
+
+    public static final PropertyDescriptor CACHE_KEY = new PropertyDescriptor.Builder()
+            .name("Cache Key")
+            .description("A secret the cache keys are derived from, at least " + MINIMUM_CACHE_KEY_LENGTH
+                    + " characters, such as the output of 'openssl rand -base64 32'. Required with a Distributed Map "
+                    + "Cache Client. Use the same key on every processor and node that shares a cache. Changing it "
+                    + "makes the cached replacements unreachable, so values seen before get new replacements.")
+            .required(false)
+            .sensitive(true)
+            .addValidator(StandardValidators.NON_BLANK_VALIDATOR)
+            .build();
+
     public static final PropertyDescriptor CHARACTER_SET = new PropertyDescriptor.Builder()
             .name("Character Set")
             .description("The character set of the flow file content, also used for the redacted content.")
@@ -144,12 +158,13 @@ public class RedactWithPhileas extends AbstractProcessor {
             .build();
 
     private static final List<PropertyDescriptor> PROPERTIES =
-            List.of(POLICY, POLICY_FILE, PHEYE_MODEL_DIRECTORY, CONTEXT, CACHE, CHARACTER_SET);
+            List.of(POLICY, POLICY_FILE, PHEYE_MODEL_DIRECTORY, CONTEXT, CACHE, CACHE_KEY, CHARACTER_SET);
 
     private static final Set<Relationship> RELATIONSHIPS = Set.of(REL_REDACTED, REL_ORIGINAL, REL_FAILURE);
 
     private volatile PlainTextFilterService.PreparedPolicy preparedPolicy;
     private volatile DistributedMapCacheClient cache;
+    private volatile byte[] cacheKey;
     private final Map<String, ContextService> inMemoryContexts = new ConcurrentHashMap<>();
 
     @Override
@@ -166,6 +181,17 @@ public class RedactWithPhileas extends AbstractProcessor {
     protected Collection<ValidationResult> customValidate(final ValidationContext context) {
 
         final List<ValidationResult> results = new ArrayList<>();
+
+        if (context.getProperty(CACHE).isSet()) {
+            final String key = context.getProperty(CACHE_KEY).getValue();
+            if (key == null || key.isBlank()) {
+                results.add(new ValidationResult.Builder().subject(CACHE_KEY.getName()).valid(false)
+                        .explanation("a Cache Key is required with a Distributed Map Cache Client").build());
+            } else if (key.length() < MINIMUM_CACHE_KEY_LENGTH) {
+                results.add(new ValidationResult.Builder().subject(CACHE_KEY.getName()).valid(false)
+                        .explanation("the Cache Key must be at least " + MINIMUM_CACHE_KEY_LENGTH + " characters").build());
+            }
+        }
 
         final boolean inline = context.getProperty(POLICY).isSet();
         final boolean file = context.getProperty(POLICY_FILE).isSet();
@@ -206,6 +232,8 @@ public class RedactWithPhileas extends AbstractProcessor {
         // No HTTP client: every PhEye filter runs its model in-process (loadPolicy refuses any that would not).
         this.preparedPolicy = new PlainTextFilterService(new PhileasConfiguration(new Properties()), null).prepare(policy);
         this.cache = context.getProperty(CACHE).asControllerService(DistributedMapCacheClient.class);
+        final String key = context.getProperty(CACHE_KEY).getValue();
+        this.cacheKey = key == null ? null : key.getBytes(StandardCharsets.UTF_8);
 
     }
 
@@ -213,6 +241,7 @@ public class RedactWithPhileas extends AbstractProcessor {
     public void onStopped() {
         preparedPolicy = null;
         cache = null;
+        cacheKey = null;
         inMemoryContexts.clear();
     }
 
@@ -258,7 +287,7 @@ public class RedactWithPhileas extends AbstractProcessor {
     private ContextService contextService(final String redactionContext) {
         final DistributedMapCacheClient client = cache;
         if (client != null) {
-            return new DistributedMapContextService(client, redactionContext);
+            return new DistributedMapContextService(client, redactionContext, cacheKey);
         }
         return inMemoryContexts.computeIfAbsent(redactionContext, c -> new DefaultContextService());
     }

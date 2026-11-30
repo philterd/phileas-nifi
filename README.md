@@ -32,6 +32,7 @@ Copy the NAR into NiFi's `nar_extensions` directory. NiFi loads it without a res
 | PhEye Model Directory | A PhEye model directory, used by every PhEye filter that does not set its own `modelPath`. |
 | Context | The redaction context, `default` unless set. Supports Expression Language with flow file attributes. |
 | Distributed Map Cache Client | Optional. Where `CONTEXT`-scoped replacements are kept. |
+| Cache Key | A secret of at least 32 characters that the cache keys are derived from. Required with a Distributed Map Cache Client. Sensitive. |
 | Character Set | The character set of the content, `UTF-8` unless set. |
 
 The policy format is described in the [Phileas documentation](https://philterd.github.io/phileas/). For example, this policy redacts email addresses and SSNs:
@@ -58,15 +59,16 @@ Without a Distributed Map Cache Client, the replacements are kept in memory, sep
 1. Add a `MapCacheServer` controller service. Its Port defaults to `4557`. Raise its Maximum Cache Entries above the default of `10000`: the processor stores two entries per distinct value, and once the limit is reached the server evicts entries, after which an evicted value gets a new replacement. It keeps entries in memory unless its Persistence Directory is set, so set that directory to keep replacements across NiFi restarts. Enable it.
 2. Add a `MapCacheClientService` with Server Hostname and Server Port pointing at that server, and enable it. In a cluster, point every node's client at the same server.
 3. Select the client in the processor's Distributed Map Cache Client property.
+4. Set Cache Key to a secret of at least 32 characters, such as the output of `openssl rand -base64 32`. NiFi encrypts sensitive properties in the flow definition and does not display them. To share one key across processors and nodes, put it in a sensitive parameter in a Parameter Context and reference it from each processor.
 
 Other `DistributedMapCacheClient` services, such as `HazelcastMapCacheClient` and `RedisDistributedMapCacheClientService`, can be selected too, but only `MapCacheClientService` has been tested. A cache that expires or evicts entries breaks consistency for the values it drops: `HazelcastMapCacheClient` expires entries after 5 minutes unless its Hazelcast Entry Lifetime is set to `0 secs`, and a Redis server with a memory limit can evict keys.
 
 What the cache holds, for each value in each context:
 
-- A key `phileas:t:<hash>`, where the hash is the SHA-256 of the context and the original value, mapped to the replacement.
-- A key `phileas:r:<hash>`, the SHA-256 of the context and the replacement, which records that the replacement is in use.
+- A key `phileas:t:<hash>`, where the hash is the HMAC-SHA256 of the context and the original value under the Cache Key, mapped to the replacement.
+- A key `phileas:r:<hash>`, the HMAC-SHA256 of the context and the replacement under the Cache Key, which records that the replacement is in use.
 
-The original values are not stored. The hashes are not salted, though, so anyone who can read the cache can test a guess: for a value with few possibilities, such as an SSN or a phone number, trying every candidate is practical. The cache also links every flow file in a context that contained the same value. Secure the cache server and its persistence directory as you would the source data, and set an SSL Context Service on both `MapCacheServer` and `MapCacheClientService` so the cache traffic is encrypted.
+The original values are not stored, and without the Cache Key a guessed value cannot be checked against the cache. Anyone with both the cache and the key can check guesses, which is practical for values with few possibilities, such as an SSN or a phone number, so protect the key like the cache. Every processor and node that shares a cache must use the same key. Changing the key makes the existing entries unreachable, so values seen before get new replacements and consistency with earlier output is lost. The cache also links every flow file in a context that contained the same value. Secure the cache server and its persistence directory as you would the source data, and set an SSL Context Service on both `MapCacheServer` and `MapCacheClientService` so the cache traffic is encrypted.
 
 ## Relationships
 

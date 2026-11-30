@@ -52,6 +52,9 @@ class RedactWithPhileasTest {
                           "phEyeFilterStrategies": [{"strategy": "REDACT"}]}]
             }}""";
 
+    // An invented test key, not used anywhere else.
+    private static final String CACHE_KEY = "test-cache-key-0123456789abcdefghij";
+
     private static TestRunner runner(final String policy) {
         final TestRunner runner = TestRunners.newTestRunner(RedactWithPhileas.class);
         runner.setProperty(RedactWithPhileas.POLICY, policy);
@@ -148,6 +151,7 @@ class RedactWithPhileasTest {
         runner.addControllerService("cache", cache);
         runner.enableControllerService(cache);
         runner.setProperty(RedactWithPhileas.CACHE, "cache");
+        runner.setProperty(RedactWithPhileas.CACHE_KEY, CACHE_KEY);
         runner.enqueue("From jane@example.com");
         runner.run();
 
@@ -156,6 +160,7 @@ class RedactWithPhileasTest {
         other.addControllerService("cache", cache);
         other.enableControllerService(cache);
         other.setProperty(RedactWithPhileas.CACHE, "cache");
+        other.setProperty(RedactWithPhileas.CACHE_KEY, CACHE_KEY);
         other.enqueue("To jane@example.com");
         other.run();
 
@@ -180,6 +185,7 @@ class RedactWithPhileasTest {
         runner.addControllerService("cache", cache);
         runner.enableControllerService(cache);
         runner.setProperty(RedactWithPhileas.CACHE, "cache");
+        runner.setProperty(RedactWithPhileas.CACHE_KEY, CACHE_KEY);
         runner.setProperty(RedactWithPhileas.CONTEXT, "${tenant}");
         runner.enqueue("To jane@example.com", Map.of("tenant", "a"));
         runner.enqueue("To jane@example.com", Map.of("tenant", "b"));
@@ -194,6 +200,29 @@ class RedactWithPhileasTest {
         // Each context stores its own token key and replacement key.
         assertEquals(4, cache.values.size());
 
+    }
+
+    @Test
+    void requiresACacheKeyWithACache() throws Exception {
+
+        final InMemoryMapCacheClient cache = new InMemoryMapCacheClient();
+        final TestRunner runner = runner(PATTERN_POLICY);
+        runner.addControllerService("cache", cache);
+        runner.enableControllerService(cache);
+        runner.setProperty(RedactWithPhileas.CACHE, "cache");
+        runner.assertNotValid();
+
+        runner.setProperty(RedactWithPhileas.CACHE_KEY, "x".repeat(RedactWithPhileas.MINIMUM_CACHE_KEY_LENGTH - 1));
+        runner.assertNotValid();
+
+        runner.setProperty(RedactWithPhileas.CACHE_KEY, "x".repeat(RedactWithPhileas.MINIMUM_CACHE_KEY_LENGTH));
+        runner.assertValid();
+
+    }
+
+    @Test
+    void doesNotNeedACacheKeyWithoutACache() {
+        runner(PATTERN_POLICY).assertValid();
     }
 
     /** Runs only when PHEYE_TEST_MODEL_DIR names a PhEye model directory, such as ph-eye-pii-en-xsmall's onnx/. */

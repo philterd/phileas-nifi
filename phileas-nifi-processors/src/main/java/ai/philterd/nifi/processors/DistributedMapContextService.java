@@ -22,18 +22,22 @@ import org.apache.nifi.distributed.cache.client.Serializer;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.security.GeneralSecurityException;
 import java.util.HexFormat;
 import java.util.function.Supplier;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * A Phileas {@link ContextService} for one redaction context, kept in a NiFi {@link DistributedMapCacheClient}.
  *
- * <p>Keys are SHA-256 hashes of the context and the original value, so the cache holds no original value as a key.
- * The replacements are stored as values. A second key per replacement records that the replacement is in use, since
- * the cache client cannot search its values.</p>
+ * <p>Keys are HMAC-SHA256 values of the context and the original value under a secret key, so the cache holds no
+ * original value, and a guessed value cannot be checked against the cache without the key. The replacements are
+ * stored as values. A second key per replacement records that the replacement is in use, since the cache client
+ * cannot search its values.</p>
  */
 public class DistributedMapContextService implements ContextService {
 
@@ -43,12 +47,22 @@ public class DistributedMapContextService implements ContextService {
     private static final Deserializer<String> STRING_DESERIALIZER =
             input -> input == null || input.length == 0 ? null : new String(input, StandardCharsets.UTF_8);
 
+    private static final String HMAC = "HmacSHA256";
+
     private final DistributedMapCacheClient cache;
     private final String context;
+    private final SecretKeySpec key;
 
-    public DistributedMapContextService(final DistributedMapCacheClient cache, final String context) {
+    /**
+     * @param cache The cache client.
+     * @param context The redaction context.
+     * @param key The secret the cache keys are derived with. Every processor and node sharing a cache must use the
+     *            same key.
+     */
+    public DistributedMapContextService(final DistributedMapCacheClient cache, final String context, final byte[] key) {
         this.cache = cache;
         this.context = context;
+        this.key = new SecretKeySpec(key, HMAC);
     }
 
     @Override
@@ -114,19 +128,26 @@ public class DistributedMapContextService implements ContextService {
         }
     }
 
-    private String tokenKey(final String token) {
-        return "phileas:t:" + sha256(token);
+    String tokenKey(final String token) {
+        return "phileas:t:" + hmac(token);
     }
 
-    private String replacementKey(final String replacement) {
-        return "phileas:r:" + sha256(replacement);
+    String replacementKey(final String replacement) {
+        return "phileas:r:" + hmac(replacement);
     }
 
-    private String sha256(final String value) {
+    // The context is length-prefixed so that no context and value pair can produce the same input as another.
+    private String hmac(final String value) {
+        final byte[] contextBytes = context.getBytes(StandardCharsets.UTF_8);
+        final byte[] valueBytes = value.getBytes(StandardCharsets.UTF_8);
+        final ByteBuffer input = ByteBuffer.allocate(Integer.BYTES + contextBytes.length + valueBytes.length)
+                .putInt(contextBytes.length).put(contextBytes).put(valueBytes);
         try {
-            final MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest((context + '\u0000' + value).getBytes(StandardCharsets.UTF_8)));
-        } catch (final NoSuchAlgorithmException e) {
+            // A Mac is not thread-safe, so each call gets its own.
+            final Mac mac = Mac.getInstance(HMAC);
+            mac.init(key);
+            return HexFormat.of().formatHex(mac.doFinal(input.array()));
+        } catch (final GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
     }
