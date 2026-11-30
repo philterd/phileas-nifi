@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>ai.philterd</groupId>
+    <artifactId>phileas-nifi</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>phileas-nifi-processors</artifactId>
+  <packaging>jar</packaging>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.nifi</groupId>
+      <artifactId>nifi-api</artifactId>
+      <version>${nifi-api.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.nifi</groupId>
+      <artifactId>nifi-utils</artifactId>
+      <version>${nifi.version}</version>
+      <exclusions>
+        <!-- NiFi provides nifi-api to every NAR. -->
+        <exclusion>
+          <groupId>org.apache.nifi</groupId>
+          <artifactId>nifi-api</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- Provided by nifi-standard-services-api-nar, which the NAR declares as its parent. -->
+    <dependency>
+      <groupId>org.apache.nifi</groupId>
+      <artifactId>nifi-distributed-cache-client-service-api</artifactId>
+      <version>${nifi.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>ai.philterd</groupId>
+      <artifactId>phileas</artifactId>
+      <version>${phileas.version}</version>
+      <exclusions>
+        <!-- Phileas's logs go to NiFi's logging through log4j-to-slf4j instead. -->
+        <exclusion>
+          <groupId>org.apache.logging.log4j</groupId>
+          <artifactId>log4j-core</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- Runs a PhEye filter's modelPath in-process through ONNX Runtime. -->
+    <dependency>
+      <groupId>ai.philterd</groupId>
+      <artifactId>phileas-pheye-onnx</artifactId>
+      <version>${phileas-pheye-onnx.version}</version>
+    </dependency>
+    <!-- Phileas logs through the Log4j API; this sends those logs to NiFi's SLF4J logging. -->
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-to-slf4j</artifactId>
+      <version>${log4j.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.nifi</groupId>
+      <artifactId>nifi-mock</artifactId>
+      <version>${nifi.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
